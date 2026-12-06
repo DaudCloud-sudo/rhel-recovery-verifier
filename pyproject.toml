@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rhel-recovery-verifier"
+dynamic = ["version"]
+description = "Verify that a restored backup meets a declared recovery contract."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Archiving :: Backup",
+    "Topic :: System :: Recovery Tools",
+]
+
+[project.urls]
+Homepage = "https://github.com/DaudCloud-sudo/rhel-recovery-verifier"
+Issues = "https://github.com/DaudCloud-sudo/rhel-recovery-verifier/issues"
+
+[project.scripts]
+rhel-recovery-verifier = "rhel_recovery_verifier.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "rhel_recovery_verifier.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
