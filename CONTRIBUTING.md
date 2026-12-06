@@ -15,7 +15,7 @@ ruff format --check .
 python -m unittest discover -s tests -v
 ```
 
-CI runs the same checks on Python 3.9, 3.12 and 3.13, and builds the package.
+CI runs the same checks in Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12) containers and on Ubuntu (Python 3.12, 3.13), and builds the package.
 
 ## Workflow
 

@@ -25,8 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.9 = RHEL 9 default, 3.12 = RHEL 10 default, 3.13 = newest tested.
-        python-version: ["3.9", "3.12", "3.13"]
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,6 +33,24 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install .
       - run: python -m unittest discover -s tests -v
+      - run: rhel-recovery-verifier --version
+
+  test-rhel:
+    # Red Hat Universal Base Images give the real RHEL userland:
+    # UBI 9 = Python 3.9 + pip 21.3, UBI 10 = Python 3.12.
+    name: test-rhel (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: registry.access.redhat.com/${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubi9/ubi", "ubi10/ubi"]
+    steps:
+      - run: dnf -y install python3 python3-pip
+      - uses: actions/checkout@v4
+      - run: python3 --version && python3 -m pip --version
+      - run: python3 -m pip install .
+      - run: python3 -m unittest discover -s tests -v
       - run: rhel-recovery-verifier --version
 
   build:
