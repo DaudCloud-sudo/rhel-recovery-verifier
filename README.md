@@ -1,80 +1,90 @@
-# RHEL Recovery Verifier
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="rhel-recovery-verifier: your backup says success. Prove you can restore." width="100%">
+</p>
 
-[![CI](https://github.com/DaudCloud-sudo/rhel-recovery-verifier/actions/workflows/ci.yml/badge.svg)](https://github.com/DaudCloud-sudo/rhel-recovery-verifier/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/DaudCloud-sudo/rhel-recovery-verifier/actions/workflows/ci.yml"><img src="https://github.com/DaudCloud-sudo/rhel-recovery-verifier/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/RHEL-9%20%7C%2010-ee0000?logo=redhat&logoColor=white" alt="RHEL 9 | 10">
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/dependencies-0-3ddc84" alt="Zero dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
+</p>
 
-A command-line tool that restores a chosen backup into a separate, disposable location and **proves** whether the restored data meets a declared recovery contract: the required files exist, their contents match what was backed up, and their Linux permissions are correct. It reports what passed, what failed and what was **not** checked.
+**A backup that was never test-restored is a hope, not a plan.** A required folder was excluded, a file changed silently, or the restored data has permissions the service can't read. The backup log said *success* every night.
 
-> **Status: pre-alpha (0.1.0.dev0). Not ready for use.** The package layout, CI and the first file check exist. The `verify` command, restic integration and reports are planned. See the [roadmap](docs/ROADMAP.md).
+**rhel-recovery-verifier** checks a test restore before you need the real one. It compares every required file against a manifest recorded **before** the backup (exact SHA-256 content and exact Linux permissions) and returns one answer that your scripts, your on-call team and your auditors can rely on.
 
-## Why
+- **For engineers:** one read-only command with exit codes `0` `1` `2`, a JSON report, nothing to install beyond Python.
+- **For leaders:** "we have backups" becomes dated evidence that a restore was checked, file by file.
 
-A backup job can report success while recovery still fails: a required directory was excluded, a file was silently changed, or the restored files have permissions the service can't use. You only find out during an incident. This tool runs that recovery as a rehearsal, before the incident, and gives an honest pass or fail with evidence.
+<p align="center"><img src="docs/assets/terminal.svg" alt="A clean restore passes; a damaged restore fails with the exact file and reason" width="92%"></p>
 
-It does **not** replace your backup tool. [restic](https://restic.net/) stores and restores the data. This tool defines what "recovered" must mean and checks it.
+## Why teams choose it
 
-## Reliability principles
+| | Backup job says "OK" | **rhel-recovery-verifier** |
+|---|:---:|:---:|
+| The files *your service needs* are in the restore | ❌ not checked | ✅ every required file |
+| Content matches what existed before the backup | ❌ | ✅ SHA-256 per file |
+| Permissions are exactly what the service expects | ❌ | ✅ exact mode bits |
+| Damage reported with file, check, expected and actual | ❌ | ✅ |
+| Automation-ready result | backup exit code only | ✅ `0` pass · `1` fail · `2` error + JSON |
 
-These are binding design rules. Each one gets automated tests as its feature lands.
+**Built to never lie**
 
-- **Never touches the source or the backups.** Restores go only into a fresh, dedicated directory. No prune, forget, repair or delete operations.
-- **No false passes.** Exit code `0` only when every required check ran and passed. An error, timeout or skipped required check can never produce success.
-- **Expectations come from before the backup.** Digests and modes are recorded from the source, never computed from the restored files being tested.
-- **Fails safely on bad input.** Absolute paths, `..` traversal and symlinks in required paths are rejected, not followed.
-- **Bounded.** Backend calls get timeouts and capped output (planned).
-- **Standard library only.** No third-party runtime dependencies to break or audit.
-- **No secrets in output.** Credentials are passed by reference and never written to reports or logs.
+- **No false passes.** `0` only when every check ran and passed. Unreadable files, bad input or a failed report write return `2`, never success.
+- **Read-only and isolated.** It never writes into the restore and refuses a manifest or report stored inside it. It doesn't follow symlinks, and it rejects `..` and absolute paths.
+- **Expectations are independent.** They come from the source before the backup, never from the files under test.
+- **Honest scope.** Every report lists what was *not* checked (owner, ACLs, xattrs, SELinux labels, application start), so a pass is never over-read.
+- **Zero dependencies.** Python standard library only. Runs on the stock Python of RHEL 9 (3.9) and RHEL 10 (3.12).
 
-Exit codes: `0` passed · `1` a required check failed · `2` the run could not complete ([ADR 0003](docs/decisions/0003-exit-code-contract.md)).
+## How it works
 
-## Capability status
+<p align="center"><img src="docs/assets/how-it-works.svg" alt="Record expectations, back up, restore to a fresh directory, verify" width="100%"></p>
 
-| Capability | Status |
-|---|---|
-| Manual restic file-recovery drill (clean restore; missing, changed, wrong-mode and symlink cases) | Done manually, [drill record](docs/drills/2026-11-21-file-drill.md) |
-| Required-file check: regular file, no symlinks, safe paths (FR-04) | Implemented and unit-tested |
-| SHA-256 content check (FR-05), mode check (FR-06), extra-file listing (FR-11) | Planned, next |
-| JSON manifest and `verify` command with 0/1/2 exit codes | Planned |
-| restic restore runner, timeouts, JSON report | Planned |
-| systemd timer, application recovery profile | Later |
-
-Tested environments: RHEL 10.3 (manual drill); CI on Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12) containers and Ubuntu (Python 3.12, 3.13). Nothing else is claimed.
-
-## Development
+## Quick start
 
 ```bash
 git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git
 cd rhel-recovery-verifier
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .
-python -m unittest discover -s tests -v
-rhel-recovery-verifier --version
+python3 -m pip install --user .        # or inside a venv
+./examples/demo.sh                      # full backup → restore → verify demo (needs restic)
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for linting and the pull-request workflow.
+## Use it on your data
 
-## Repository layout
+```bash
+# 1. Before the backup: record what a good restore must contain
+rhel-recovery-verifier create-manifest --source /srv/app --fixture-version 2026-12-06 \
+  -o /etc/recovery/app.manifest.json  config/app.conf data/records.csv uploads/invoice.pdf
 
-```text
-src/rhel_recovery_verifier/   the package (cli.py entry point, checks.py file checks)
-tests/                        unittest suite, synthetic data only
-examples/fixture-v1/          synthetic three-file fixture + expected .sha256/.modes
-docs/design/                  architecture, requirements, recovery contract
-docs/decisions/               architecture decision records (ADRs)
-docs/drills/                  drill procedure and dated evidence records
-.github/workflows/ci.yml      lint, test matrix, package build
+# 2. Back up as usual, then restore a snapshot into a fresh test directory
+restic restore <snapshot-id> --target /srv/restore-test
+
+# 3. Verify (point --root at the restored copy of /srv/app)
+rhel-recovery-verifier verify --manifest /etc/recovery/app.manifest.json \
+  --root /srv/restore-test/srv/app --snapshot-id <snapshot-id> --report /var/tmp/restore-report.json
 ```
 
-## Documentation
+| Exit | Meaning |
+|:---:|---|
+| `0` | Every required check ran and passed |
+| `1` | A required file is missing, changed, not a regular file or has the wrong mode |
+| `2` | The run could not complete: bad input, unreadable file, report not written |
 
-[Docs index](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/design/ARCHITECTURE.md) · [Requirements](docs/design/REQUIREMENTS.md) · [Recovery contract](docs/design/RECOVERY-CONTRACT.md)
+Manifest and report formats are in [docs/REFERENCE.md](docs/REFERENCE.md).
 
-## Scope and limits
+## Proven on
 
-A passing file check proves **file recovery** for the stated contract and environment. It does not prove that an application starts, that a database is consistent, or that you can recover after losing the whole host. Those claims need separate profiles and evidence. Restoring from a repository on the same disk does not protect against losing that disk.
+- **RHEL 10.3** VMware guest, SELinux **enforcing**, restic 0.20.0: a clean restore passed, and missing-file, changed-content, wrong-mode and symlink restores were each caught.
+- **CI on every change:** Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12), Ubuntu (Python 3.12, 3.13), lint, package build, and the full restic demo end to end.
 
-Related tools with overlapping features: [borgmatic consistency checks](https://torsion.org/borgmatic/reference/configuration/consistency-checks/), [resticprofile](https://creativeprojects.github.io/resticprofile/). This project focuses on an explicit, testable recovery contract with honest reporting on RHEL.
+## Roadmap
+
+- [x] **v0.1:** file verification: presence, SHA-256, mode, extra files, JSON report
+- [ ] **v0.2:** built-in restic restore with timeouts and a backend-failure report
+- [ ] **v0.3:** systemd timer for scheduled drills and report retention
+- [ ] **Application profile:** start the restored service and fetch a real document under SELinux
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache-2.0](LICENSE). Issues and pull requests are welcome. Please use synthetic data only.
