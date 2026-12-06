@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "fixture_version": "fixture-v1",
+  "files": [
+    {
+      "path": "config/app.conf",
+      "sha256": "ea86c443ef7883b8c285741fef313be1c4a9252777b309d49f8ada537107923d",
+      "mode": "0640"
+    },
+    {
+      "path": "data/records.csv",
+      "sha256": "777780616cbf236214257fbb081a0e7caab481c08676691cc3659c324fa584ec",
+      "mode": "0644"
+    },
+    {
+      "path": "uploads/sample.txt",
+      "sha256": "fbbe9851c3e081e4cf73c042a9d8033e31fa44f092b5e8613eabcc73bd76c38b",
+      "mode": "0644"
+    }
+  ]
+}

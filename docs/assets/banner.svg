@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="rhel-recovery-verifier: your backup says success, prove you can restore">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#17233b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ee0000"/>
+      <stop offset="1" stop-color="#ff5a5a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+  <g opacity="0.07" stroke="#ffffff" stroke-width="1">
+    <path d="M0 80H1200M0 160H1200M0 240H1200M300 0V320M600 0V320M900 0V320"/>
+  </g>
+
+  <!-- shield with check -->
+  <g transform="translate(92 70)">
+    <path d="M90 0 L176 32 V96 C176 150 138 184 90 200 C42 184 4 150 4 96 V32 Z" fill="none" stroke="url(#accent)" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M52 100 L80 128 L132 72" fill="none" stroke="#3ddc84" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="330" y="118" fill="#ffffff" font-size="54" font-weight="700">rhel-recovery-verifier</text>
+    <text x="332" y="166" fill="#c9d4e5" font-size="26">Your backup says “success”. Prove you can restore.</text>
+
+    <g font-size="18" font-weight="600">
+      <rect x="332" y="200" width="186" height="40" rx="20" fill="#1f2d47" stroke="#33476b"/>
+      <text x="425" y="226" fill="#e6edf7" text-anchor="middle">SHA-256 per file</text>
+      <rect x="532" y="200" width="200" height="40" rx="20" fill="#1f2d47" stroke="#33476b"/>
+      <text x="632" y="226" fill="#e6edf7" text-anchor="middle">Exact permissions</text>
+      <rect x="746" y="200" width="214" height="40" rx="20" fill="#1f2d47" stroke="#33476b"/>
+      <text x="853" y="226" fill="#e6edf7" text-anchor="middle">Never a false pass</text>
+      <rect x="974" y="200" width="150" height="40" rx="20" fill="#1f2d47" stroke="#33476b"/>
+      <text x="1049" y="226" fill="#e6edf7" text-anchor="middle">Zero deps</text>
+    </g>
+  </g>
+</svg>

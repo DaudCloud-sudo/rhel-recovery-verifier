@@ -62,3 +62,15 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install build
       - run: python -m build
+
+  demo:
+    # Real end-to-end run: manifest -> restic backup -> restore -> verify.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y restic
+      - run: python -m pip install .
+      - run: ./examples/demo.sh
