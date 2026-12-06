@@ -9,6 +9,7 @@ and restic is called read-only (--no-lock).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import sys
@@ -131,6 +132,35 @@ def remove_tree(path: Path) -> None:
         shutil.rmtree(path, onerror=_make_writable_and_retry)
 
 
+RUN_DIR_RE = re.compile(r"^drill-\d{8}T\d{6}-[a-z0-9_]{8}$")
+
+
+def prune_runs(workdir: Path, keep: int, current: Path | None) -> list[str]:
+    """Delete all but the newest ``keep`` run directories in ``workdir``.
+
+    Only direct children that are real directories named like the ones this
+    tool creates are considered; anything else is never touched. The current
+    run is always kept. Returns warnings for runs that could not be removed.
+    """
+    runs = []
+    for child in workdir.iterdir():
+        if RUN_DIR_RE.match(child.name) and _is_real_dir(child):
+            runs.append(child)
+    runs.sort(key=lambda path: path.name)  # names start with a timestamp
+    keep_set = set(runs[-keep:]) if keep > 0 else set()
+    if current is not None:
+        keep_set.add(current)
+    warnings = []
+    for run in runs:
+        if run in keep_set:
+            continue
+        try:
+            remove_tree(run)
+        except OSError as exc:
+            warnings.append(f"retention: could not remove {run}: {exc}")
+    return warnings
+
+
 def run_drill(
     *,
     restic: Restic,
@@ -140,6 +170,7 @@ def run_drill(
     timeout: float,
     payload_subdir: str | None = None,
     cleanup: bool = False,
+    keep: int | None = None,
 ) -> DrillOutcome:
     outcome = DrillOutcome()
     pending = list(STAGES)
@@ -166,11 +197,8 @@ def run_drill(
         if not workdir.is_dir():
             raise DrillError(f"--workdir is not a directory: {workdir}")
         outcome.restic_version = restic.version(min(timeout, QUICK_CALL_TIMEOUT))
-        outcome.run_dir = Path(
-            tempfile.mkdtemp(
-                prefix=f"drill-{time.strftime('%Y%m%dT%H%M%S')}-", dir=workdir
-            )
-        )
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())  # UTC: sorts reliably
+        outcome.run_dir = Path(tempfile.mkdtemp(prefix=f"drill-{stamp}-", dir=workdir))
 
     def resolve():
         snap, _ = restic.snapshot(snapshot_ref, min(timeout, QUICK_CALL_TIMEOUT))
@@ -211,4 +239,9 @@ def run_drill(
             outcome.cleanup = "failed"
             if outcome.error is None:
                 outcome.error = f"cleanup failed: could not remove {target}: {exc}"
+    if keep is not None and workdir.is_dir():
+        try:
+            outcome.warnings.extend(prune_runs(workdir, keep, outcome.run_dir))
+        except OSError as exc:
+            outcome.warnings.append(f"retention: could not list {workdir}: {exc}")
     return outcome

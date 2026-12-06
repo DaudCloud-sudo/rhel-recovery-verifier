@@ -1,0 +1,14 @@
+[Unit]
+Description=Scheduled recovery drill (%i)
+Documentation=https://github.com/DaudCloud-sudo/rhel-recovery-verifier
+
+[Timer]
+# Daily, spread over an hour so many hosts don't restore at once.
+# Change with: systemctl edit recovery-drill@<name>.timer
+OnCalendar=daily
+RandomizedDelaySec=1h
+# Run a missed drill at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

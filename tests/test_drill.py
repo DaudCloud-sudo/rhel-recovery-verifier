@@ -70,7 +70,9 @@ FAKE_RESTIC = textwrap.dedent(
 )
 
 
-class DrillTests(TempDirTestCase):
+class DrillHarness(TempDirTestCase):
+    """Fake restic plus a helper to run the drill command; holds no tests."""
+
     def setUp(self):
         super().setUp()
         self.fake = self.tmp / "restic"
@@ -125,6 +127,8 @@ class DrillTests(TempDirTestCase):
     def stage_status(self, report):
         return {s["name"]: s["status"] for s in report["drill"]["stages"]}
 
+
+class DrillTests(DrillHarness):
     def test_clean_drill_passes_and_records_evidence(self):
         code, report, _ = self.drill()
         self.assertEqual(code, EXIT_PASSED)

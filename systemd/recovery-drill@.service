@@ -1,0 +1,52 @@
+# Recovery drill for one protected system. Instance name = config name:
+#   /etc/rhel-recovery-verifier/<name>.env  ->  recovery-drill@<name>.service
+[Unit]
+Description=Recovery drill: restore and verify backup (%i)
+Documentation=https://github.com/DaudCloud-sudo/rhel-recovery-verifier
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=recovery-drill
+Group=recovery-drill
+
+# Defaults; the per-drill file overrides them.
+Environment=SNAPSHOT=latest TIMEOUT=3600 KEEP=14
+EnvironmentFile=/etc/rhel-recovery-verifier/%i.env
+Environment=RESTIC_CACHE_DIR=%C/recovery-drill/%i
+
+StateDirectory=recovery-drill/%i
+CacheDirectory=recovery-drill/%i
+ExecStart=/opt/rhel-recovery-verifier/bin/rhel-recovery-verifier drill \
+    --name %i --manifest ${MANIFEST} --snapshot ${SNAPSHOT} \
+    --workdir %S/recovery-drill/%i --timeout ${TIMEOUT} --keep ${KEEP} --cleanup \
+    --metrics-file %S/recovery-drill/%i/recovery_drill.prom
+
+# Backstop above the drill's own --timeout.
+TimeoutStartSec=6h
+
+# Stay out of production's way.
+Nice=10
+IOSchedulingClass=idle
+
+# Sandbox: the whole OS, including the backup repository, is read-only;
+# only the state and cache directories above are writable.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077

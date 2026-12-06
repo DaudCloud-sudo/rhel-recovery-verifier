@@ -24,6 +24,7 @@ from rhel_recovery_verifier.manifest import (
     create_manifest,
     load_manifest,
 )
+from rhel_recovery_verifier.metrics import write_metrics
 from rhel_recovery_verifier.report import (
     EXIT_ERROR,
     EXIT_FAILED,
@@ -38,6 +39,7 @@ from rhel_recovery_verifier.restic import Restic
 __all__ = ["EXIT_ERROR", "EXIT_FAILED", "EXIT_PASSED", "main"]
 
 _SNAPSHOT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 class UsageError(Exception):
@@ -117,20 +119,30 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return _emit(report, report_path, args.format)
 
 
+def _fail_output(report: dict, message: str) -> None:
+    """A required output could not be written: the run is incomplete."""
+    report["status"] = STATUS_ERROR
+    report["exit_code"] = EXIT_ERROR
+    report["warnings"].append(message)
+    print(f"rhel-recovery-verifier: error: {message}", file=sys.stderr)
+
+
+def _write_report(report: dict, report_path: Path | None) -> None:
+    if report_path is None:
+        return
+    try:
+        write_json_atomic(report_path, report)
+    except OSError as exc:
+        _fail_output(report, f"could not write report {report_path}: {exc}")
+
+
 def _emit(report: dict, report_path: Path | None, fmt: str) -> int:
     """Write the report (if requested), print it and return the exit code."""
-    if report_path is not None:
-        try:
-            write_json_atomic(report_path, report)
-        except OSError as exc:
-            # The run is incomplete without its report. Make the
-            # printed result say so instead of showing the checks' verdict.
-            message = f"could not write report {report_path}: {exc}"
-            report["status"] = STATUS_ERROR
-            report["exit_code"] = EXIT_ERROR
-            report["warnings"].append(message)
-            print(f"rhel-recovery-verifier: error: {message}", file=sys.stderr)
+    _write_report(report, report_path)
+    return _print(report, fmt)
 
+
+def _print(report: dict, fmt: str) -> int:
     if fmt == "json":
         print(json.dumps(report, indent=2))
     else:
@@ -145,6 +157,13 @@ def _cmd_drill(args: argparse.Namespace) -> int:
         raise UsageError("--snapshot must be a snapshot ID, ID prefix or 'latest'")
     if args.timeout <= 0:
         raise UsageError("--timeout must be greater than 0")
+    if not _NAME_RE.match(args.name):
+        raise UsageError("--name may contain only letters, digits, '.', '_', '-'")
+    if args.keep is not None and args.keep < 1:
+        raise UsageError("--keep must be at least 1")
+    metrics_path = Path(args.metrics_file) if args.metrics_file else None
+    if metrics_path is not None and not metrics_path.parent.is_dir():
+        raise UsageError(f"--metrics-file directory does not exist: {metrics_path}")
     manifest_path = Path(args.manifest)
     manifest, manifest_sha256 = load_manifest(manifest_path)
 
@@ -157,6 +176,7 @@ def _cmd_drill(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         payload_subdir=args.payload_subdir,
         cleanup=args.cleanup,
+        keep=args.keep,
     )
     report = build_report(
         manifest_path=manifest_path,
@@ -173,13 +193,21 @@ def _cmd_drill(args: argparse.Namespace) -> int:
         error=outcome.error,
         drill=outcome.drill_section(restic, args.snapshot),
     )
+    report["drill"]["name"] = args.name
     if args.report:
         report_path = Path(args.report)
     elif outcome.run_dir is not None:
         report_path = outcome.run_dir / "report.json"
     else:
         report_path = None
-    return _emit(report, report_path, args.format)
+    _write_report(report, report_path)
+    if metrics_path is not None:
+        try:
+            write_metrics(metrics_path, report, args.name, time.time())
+        except OSError as exc:
+            _fail_output(report, f"could not write metrics {metrics_path}: {exc}")
+            _write_report(report, report_path)  # keep report and result in step
+    return _print(report, args.format)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -274,6 +302,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--cleanup",
         action="store_true",
         help="delete the restored files after verification (keeps the report)",
+    )
+    drill.add_argument(
+        "--keep",
+        type=int,
+        help="keep only the newest N run directories in --workdir",
+    )
+    drill.add_argument(
+        "--name",
+        default="default",
+        help="drill name, used as the metrics label (default: default)",
+    )
+    drill.add_argument(
+        "--metrics-file",
+        help="write Prometheus textfile metrics (node_exporter) to this file",
     )
     drill.add_argument(
         "--format",
