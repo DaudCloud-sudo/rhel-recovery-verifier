@@ -27,7 +27,7 @@ drill() {
 }
 
 step "Prepare source data and record expectations BEFORE any backup"
-cp -r "$here/fixture-v1" "$lab/source"
+cp -R "$here/fixture-v1" "$lab/source"
 chmod 0640 "$lab/source/config/app.conf"
 chmod 0644 "$lab/source/data/records.csv" "$lab/source/uploads/sample.txt"
 rhel-recovery-verifier create-manifest --source "$lab/source" \
