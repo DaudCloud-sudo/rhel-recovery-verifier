@@ -64,7 +64,7 @@ jobs:
       - run: python -m build
 
   demo:
-    # Real end-to-end run: manifest -> restic backup -> restore -> verify.
+    # Real restic: integration tests + end-to-end demo (pass / fail / error).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,4 +73,6 @@ jobs:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y restic
       - run: python -m pip install .
+      - run: restic version
+      - run: python -m unittest discover -s tests -v   # includes real-restic tests
       - run: ./examples/demo.sh

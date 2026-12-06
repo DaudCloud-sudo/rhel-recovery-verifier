@@ -14,10 +14,10 @@
 
 **rhel-recovery-verifier** checks a test restore before you need the real one. It compares every required file against a manifest recorded **before** the backup (exact SHA-256 content and exact Linux permissions) and returns one answer that your scripts, your on-call team and your auditors can rely on.
 
-- **For engineers:** one read-only command with exit codes `0` `1` `2`, a JSON report, nothing to install beyond Python.
+- **For engineers:** one command restores a restic snapshot into a fresh folder, verifies it and exits `0` `1` `2` with a JSON report. Nothing to install beyond Python.
 - **For leaders:** "we have backups" becomes dated evidence that a restore was checked, file by file.
 
-<p align="center"><img src="docs/assets/terminal.svg" alt="A clean restore passes; a damaged restore fails with the exact file and reason" width="92%"></p>
+<p align="center"><img src="docs/assets/terminal.svg" alt="A good backup passes, a backup missing a folder fails, a wrong password is reported as an error" width="92%"></p>
 
 ## Why teams choose it
 
@@ -47,41 +47,41 @@
 git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git
 cd rhel-recovery-verifier
 python3 -m pip install --user .        # or inside a venv
-./examples/demo.sh                      # full backup → restore → verify demo (needs restic)
+./examples/demo.sh                      # good backup, bad backup, broken access (needs restic)
 ```
 
 ## Use it on your data
 
 ```bash
-# 1. Before the backup: record what a good restore must contain
+# 1. Once, before backups: record what a good restore must contain
 rhel-recovery-verifier create-manifest --source /srv/app --fixture-version 2026-12-06 \
   -o /etc/recovery/app.manifest.json  config/app.conf data/records.csv uploads/invoice.pdf
 
-# 2. Back up as usual, then restore a snapshot into a fresh test directory
-restic restore <snapshot-id> --target /srv/restore-test
-
-# 3. Verify (point --root at the restored copy of /srv/app)
-rhel-recovery-verifier verify --manifest /etc/recovery/app.manifest.json \
-  --root /srv/restore-test/srv/app --snapshot-id <snapshot-id> --report /var/tmp/restore-report.json
+# 2. Any time (or from cron): restore the latest snapshot into a fresh folder and verify it
+export RESTIC_REPOSITORY=/backup/restic RESTIC_PASSWORD_FILE=/etc/restic/password
+rhel-recovery-verifier drill --manifest /etc/recovery/app.manifest.json \
+  --snapshot latest --workdir /var/lib/recovery-drills --cleanup
 ```
+
+`drill` resolves `latest` to an exact snapshot ID and records it. It restores into a new folder under `--workdir`, calling restic with `--no-lock` so your repository is never written to. It kills restic if it exceeds `--timeout` (default 1 hour), and writes `report.json` next to the restore. Already restored the files yourself? Use `verify --manifest … --root <restored dir>` instead.
 
 | Exit | Meaning |
 |:---:|---|
 | `0` | Every required check ran and passed |
 | `1` | A required file is missing, changed, not a regular file or has the wrong mode |
-| `2` | The run could not complete: bad input, unreadable file, report not written |
+| `2` | The run could not complete: restic failed or timed out, wrong password, bad input, unreadable file, report not written |
 
 Manifest and report formats are in [docs/REFERENCE.md](docs/REFERENCE.md).
 
 ## Proven on
 
-- **RHEL 10.3** VMware guest, SELinux **enforcing**, restic 0.20.0: a clean restore passed, and missing-file, changed-content, wrong-mode and symlink restores were each caught.
-- **CI on every change:** Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12), Ubuntu (Python 3.12, 3.13), lint, package build, and the full restic demo end to end.
+- **RHEL 10.3** VMware guest, SELinux **enforcing**, restic 0.20.0: a good backup passed; restores with a missing, changed, wrong-mode or symlinked file were each caught, as was a backup that excluded a folder; a wrong password returned exit 2. The repository was left byte-for-byte unchanged.
+- **CI on every change:** Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12), Ubuntu (Python 3.12, 3.13), lint, package build, real-restic integration tests and the full demo.
 
 ## Roadmap
 
 - [x] **v0.1:** file verification: presence, SHA-256, mode, extra files, JSON report
-- [ ] **v0.2:** built-in restic restore with timeouts and a backend-failure report
+- [x] **v0.2:** `drill`: restic restore into a fresh folder, timeouts, read-only repository access, stage-by-stage report
 - [ ] **v0.3:** systemd timer for scheduled drills and report retention
 - [ ] **Application profile:** start the restored service and fetch a real document under SELinux
 

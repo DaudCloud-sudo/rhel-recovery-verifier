@@ -53,9 +53,9 @@ def overall(results: Iterable[CheckResult]) -> tuple[str, int]:
 def build_report(
     *,
     manifest_path: Path,
-    manifest_sha256: str,
-    fixture_version: str,
-    payload_root: Path,
+    manifest_sha256: str | None,
+    fixture_version: str | None,
+    payload_root: Path | None,
     snapshot_id: str | None,
     results: list[CheckResult],
     extra_files: list[dict],
@@ -63,13 +63,19 @@ def build_report(
     started_at: str,
     finished_at: str,
     duration_seconds: float,
+    error: str | None = None,
+    drill: dict | None = None,
 ) -> dict:
-    status, exit_code = overall(results)
+    """Assemble the report. ``error`` marks an execution failure (exit 2)."""
+    if error is not None:
+        status, exit_code = STATUS_ERROR, EXIT_ERROR
+    else:
+        status, exit_code = overall(results)
     counts = {
         key: sum(1 for r in results if r.status == key)
         for key in (PASSED, FAILED, ERROR, NOT_RUN)
     }
-    return {
+    report = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "tool": {"name": "rhel-recovery-verifier", "version": __version__},
         "scope": "file_recovery",
@@ -90,13 +96,17 @@ def build_report(
             "sha256": manifest_sha256,
             "fixture_version": fixture_version,
         },
-        "payload_root": str(payload_root),
+        "payload_root": None if payload_root is None else str(payload_root),
+        "error": error,
         "summary": counts,
         "checks": [result.to_dict() for result in results],
         "extra_files": extra_files,
         "warnings": warnings,
         "not_covered": dict(NOT_COVERED),
     }
+    if drill is not None:
+        report["drill"] = drill
+    return report
 
 
 def write_json_atomic(path: Path, data: dict) -> None:
@@ -121,6 +131,29 @@ def write_json_atomic(path: Path, data: dict) -> None:
 def render_summary(report: dict) -> str:
     """Human-readable summary that agrees with the JSON report."""
     lines = []
+    drill = report.get("drill")
+    stage_error_shown = False
+    if drill:
+        snap = drill.get("snapshot") or {}
+        stages = drill["stages"]
+        if all(stage["status"] == "passed" for stage in stages):
+            total = sum(stage["duration_seconds"] for stage in stages)
+            lines.append(f"Drill: all {len(stages)} stages passed in {total:.1f}s")
+        for stage in stages:
+            if stage["status"] == "passed":
+                continue
+            line = f"{stage['status'].upper():8} stage {stage['name']}"
+            if stage.get("detail"):
+                line += f": {stage['detail']}"
+                stage_error_shown = True
+            lines.append(line)
+        if snap:
+            lines.append(
+                f"Snapshot {snap['short_id']} ({snap['hostname'] or '?'}, "
+                f"{snap['time'][:19] or '?'}) restored to {report['payload_root']}"
+            )
+    if report.get("error") and not stage_error_shown:
+        lines.append(f"ERROR    {report['error']}")
     for check in report["checks"]:
         if check["status"] == PASSED:
             continue
@@ -140,9 +173,11 @@ def render_summary(report: dict) -> str:
         f"{counts[ERROR]} error, {counts[NOT_RUN]} not run"
     )
     lines.append("Not covered by the file profile: " + ", ".join(report["not_covered"]))
-    lines.append(
-        f"RESULT: {report['status'].upper()} (exit {report['exit_code']}) "
-        f"fixture={report['manifest']['fixture_version']}"
-        + (f" snapshot={report['snapshot_id']}" if report["snapshot_id"] else "")
-    )
+    result = f"RESULT: {report['status'].upper()} (exit {report['exit_code']})"
+    if report["manifest"]["fixture_version"]:
+        result += f" fixture={report['manifest']['fixture_version']}"
+    if report["snapshot_id"]:
+        short = ((drill or {}).get("snapshot") or {}).get("short_id")
+        result += f" snapshot={short or report['snapshot_id']}"
+    lines.append(result)
     return "\n".join(lines)

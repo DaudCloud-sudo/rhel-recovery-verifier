@@ -18,6 +18,7 @@ from pathlib import Path
 
 from rhel_recovery_verifier import __version__
 from rhel_recovery_verifier.checks import list_extra_files, verify_entry
+from rhel_recovery_verifier.drill import run_drill
 from rhel_recovery_verifier.manifest import (
     ManifestError,
     create_manifest,
@@ -32,10 +33,11 @@ from rhel_recovery_verifier.report import (
     render_summary,
     write_json_atomic,
 )
+from rhel_recovery_verifier.restic import Restic
 
 __all__ = ["EXIT_ERROR", "EXIT_FAILED", "EXIT_PASSED", "main"]
 
-_SNAPSHOT_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_SNAPSHOT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 class UsageError(Exception):
@@ -112,6 +114,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         duration_seconds=time.monotonic() - start,
     )
 
+    return _emit(report, report_path, args.format)
+
+
+def _emit(report: dict, report_path: Path | None, fmt: str) -> int:
+    """Write the report (if requested), print it and return the exit code."""
     if report_path is not None:
         try:
             write_json_atomic(report_path, report)
@@ -124,11 +131,55 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             report["warnings"].append(message)
             print(f"rhel-recovery-verifier: error: {message}", file=sys.stderr)
 
-    if args.format == "json":
+    if fmt == "json":
         print(json.dumps(report, indent=2))
     else:
         print(render_summary(report))
     return report["exit_code"]
+
+
+def _cmd_drill(args: argparse.Namespace) -> int:
+    started_at = _now()
+    start = time.monotonic()
+    if not _SNAPSHOT_RE.match(args.snapshot):
+        raise UsageError("--snapshot must be a snapshot ID, ID prefix or 'latest'")
+    if args.timeout <= 0:
+        raise UsageError("--timeout must be greater than 0")
+    manifest_path = Path(args.manifest)
+    manifest, manifest_sha256 = load_manifest(manifest_path)
+
+    restic = Restic(args.restic, args.repo, args.password_file)
+    outcome = run_drill(
+        restic=restic,
+        manifest=manifest,
+        snapshot_ref=args.snapshot,
+        workdir=Path(args.workdir),
+        timeout=args.timeout,
+        payload_subdir=args.payload_subdir,
+        cleanup=args.cleanup,
+    )
+    report = build_report(
+        manifest_path=manifest_path,
+        manifest_sha256=manifest_sha256,
+        fixture_version=manifest.fixture_version,
+        payload_root=outcome.payload_root,
+        snapshot_id=(outcome.snapshot or {}).get("id"),
+        results=outcome.results,
+        extra_files=outcome.extra_files,
+        warnings=outcome.warnings,
+        started_at=started_at,
+        finished_at=_now(),
+        duration_seconds=time.monotonic() - start,
+        error=outcome.error,
+        drill=outcome.drill_section(restic, args.snapshot),
+    )
+    if args.report:
+        report_path = Path(args.report)
+    elif outcome.run_dir is not None:
+        report_path = outcome.run_dir / "report.json"
+    else:
+        report_path = None
+    return _emit(report, report_path, args.format)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -183,6 +234,54 @@ def build_parser() -> argparse.ArgumentParser:
         help="stdout format (default: text)",
     )
     verify.set_defaults(func=_cmd_verify)
+
+    drill = sub.add_parser(
+        "drill",
+        help="restore a restic snapshot into a fresh directory and verify it",
+        description=(
+            "Resolve a restic snapshot, restore it into a new directory under "
+            "--workdir (read-only towards the repository: --no-lock), then "
+            "verify it against the manifest. The report defaults to "
+            "<run dir>/report.json. Repository and password can also come from "
+            "RESTIC_REPOSITORY / RESTIC_PASSWORD_FILE and related variables."
+        ),
+    )
+    drill.add_argument("--manifest", required=True, help="manifest JSON file")
+    drill.add_argument(
+        "--snapshot", required=True, help="snapshot ID, ID prefix or 'latest'"
+    )
+    drill.add_argument(
+        "--workdir",
+        required=True,
+        help="existing directory; each run gets a new subdirectory in it",
+    )
+    drill.add_argument("--repo", help="restic repository (else RESTIC_REPOSITORY)")
+    drill.add_argument("--password-file", help="restic password file")
+    drill.add_argument(
+        "--payload-subdir",
+        help="restored directory to verify, relative to the restore target "
+        "(default: detected from the snapshot path)",
+    )
+    drill.add_argument(
+        "--timeout",
+        type=float,
+        default=3600.0,
+        help="restore timeout in seconds (default: 3600)",
+    )
+    drill.add_argument("--restic", default="restic", help="restic binary")
+    drill.add_argument("--report", help="JSON report path")
+    drill.add_argument(
+        "--cleanup",
+        action="store_true",
+        help="delete the restored files after verification (keeps the report)",
+    )
+    drill.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="stdout format (default: text)",
+    )
+    drill.set_defaults(func=_cmd_drill)
     return parser
 
 
