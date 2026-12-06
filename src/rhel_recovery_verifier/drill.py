@@ -1,0 +1,214 @@
+"""Recovery drill: resolve snapshot -> restore into a fresh directory -> verify.
+
+Stages run in order and stop at the first execution error. Any execution
+error yields exit 2; recovery problems found by the checks yield exit 1.
+The run directory is always new (mkdtemp) so nothing existing is touched,
+and restic is called read-only (--no-lock).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rhel_recovery_verifier.checks import (
+    NOT_RUN,
+    list_extra_files,
+    validate_contract_path,
+    verify_entry,
+)
+from rhel_recovery_verifier.manifest import Manifest
+from rhel_recovery_verifier.restic import Restic, ResticError, redact_repository
+
+STAGE_PASSED = "passed"
+STAGE_ERROR = "error"
+STAGE_SKIPPED = "skipped"
+STAGES = ("preflight", "resolve_snapshot", "restore", "locate_payload", "verify")
+
+QUICK_CALL_TIMEOUT = 120.0
+
+
+class DrillError(Exception):
+    """An execution error that stops the drill."""
+
+
+@dataclass
+class DrillOutcome:
+    run_dir: Path | None = None
+    payload_root: Path | None = None
+    snapshot: dict | None = None
+    restic_version: str | None = None
+    results: list = field(default_factory=list)
+    extra_files: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    stages: list = field(default_factory=list)
+    error: str | None = None
+    cleanup: str = NOT_RUN
+
+    def drill_section(self, restic: Restic, requested: str) -> dict:
+        return {
+            "repository": redact_repository(restic.repository),
+            "requested_snapshot": requested,
+            "snapshot": self.snapshot,
+            "restic": {"binary": restic.binary, "version": self.restic_version},
+            "run_dir": None if self.run_dir is None else str(self.run_dir),
+            "stages": self.stages,
+            "cleanup": self.cleanup,
+        }
+
+
+def _is_real_dir(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _real_subdir(base: Path, relative: str) -> Path | None:
+    """Return base/relative if every component is a real directory."""
+    path = base
+    for part in relative.split("/"):
+        path = path / part
+        if not _is_real_dir(path):
+            return None
+    return path
+
+
+def locate_payload(
+    restore_target: Path, snapshot_paths: list[str], payload_subdir: str | None
+) -> Path:
+    """Find the restored copy of the backed-up directory.
+
+    restic recreates either the full original path or only its last
+    component, depending on how the backup was taken. Ambiguity is an error.
+    """
+    if payload_subdir is not None:
+        validate_contract_path(payload_subdir)
+        found = _real_subdir(restore_target, payload_subdir)
+        if found is None:
+            raise DrillError(
+                f"--payload-subdir {payload_subdir!r} is not a directory in the restore"
+            )
+        return found
+    if len(snapshot_paths) != 1:
+        raise DrillError(
+            f"snapshot has {len(snapshot_paths)} backup paths {snapshot_paths}; "
+            "choose one with --payload-subdir"
+        )
+    original = snapshot_paths[0].strip("/")
+    candidates = []
+    for rel in dict.fromkeys([original, original.rsplit("/", 1)[-1]]):
+        if rel and _real_subdir(restore_target, rel) is not None:
+            candidates.append(rel)
+    if len(candidates) != 1:
+        problem = "not found" if not candidates else f"ambiguous: {candidates}"
+        raise DrillError(
+            f"restored copy of {snapshot_paths[0]} {problem} under {restore_target}; "
+            "use --payload-subdir"
+        )
+    return restore_target / candidates[0]
+
+
+def _make_writable_and_retry(func, path, _exc):
+    parent = os.path.dirname(path)
+    os.chmod(parent, stat.S_IRWXU)
+    if os.path.isdir(path) and not os.path.islink(path):
+        os.chmod(path, stat.S_IRWXU)
+    func(path)
+
+
+def remove_tree(path: Path) -> None:
+    """Remove a restored tree even if restic restored read-only directories."""
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_make_writable_and_retry)
+    else:  # pragma: no cover - Python < 3.12
+        shutil.rmtree(path, onerror=_make_writable_and_retry)
+
+
+def run_drill(
+    *,
+    restic: Restic,
+    manifest: Manifest,
+    snapshot_ref: str,
+    workdir: Path,
+    timeout: float,
+    payload_subdir: str | None = None,
+    cleanup: bool = False,
+) -> DrillOutcome:
+    outcome = DrillOutcome()
+    pending = list(STAGES)
+
+    def stage(name: str, func):
+        pending.remove(name)
+        start = time.monotonic()
+        record = {"name": name, "status": STAGE_PASSED, "duration_seconds": 0.0}
+        outcome.stages.append(record)
+        try:
+            value = func()
+        except (DrillError, ResticError, OSError) as exc:
+            record["status"] = STAGE_ERROR
+            record["detail"] = str(exc)
+            result = getattr(exc, "result", None)
+            if result is not None:
+                record["restic"] = result.to_dict()
+            raise DrillError(f"stage {name}: {exc}") from None
+        finally:
+            record["duration_seconds"] = round(time.monotonic() - start, 3)
+        return value
+
+    def preflight():
+        if not workdir.is_dir():
+            raise DrillError(f"--workdir is not a directory: {workdir}")
+        outcome.restic_version = restic.version(min(timeout, QUICK_CALL_TIMEOUT))
+        outcome.run_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f"drill-{time.strftime('%Y%m%dT%H%M%S')}-", dir=workdir
+            )
+        )
+
+    def resolve():
+        snap, _ = restic.snapshot(snapshot_ref, min(timeout, QUICK_CALL_TIMEOUT))
+        outcome.snapshot = snap.to_dict()
+        return snap
+
+    try:
+        stage("preflight", preflight)
+        snap = stage("resolve_snapshot", resolve)
+        target = outcome.run_dir / "restore"
+        stage("restore", lambda: restic.restore(snap.id, str(target), timeout))
+        outcome.payload_root = stage(
+            "locate_payload", lambda: locate_payload(target, snap.paths, payload_subdir)
+        )
+
+        def verify():
+            for entry in manifest.entries:
+                outcome.results.extend(verify_entry(outcome.payload_root, entry))
+            extras, warnings = list_extra_files(outcome.payload_root, manifest.paths)
+            outcome.extra_files, outcome.warnings = extras, warnings
+
+        stage("verify", verify)
+    except DrillError as exc:
+        outcome.error = str(exc)
+    finally:
+        for name in pending:
+            outcome.stages.append(
+                {"name": name, "status": STAGE_SKIPPED, "duration_seconds": 0.0}
+            )
+
+    if cleanup and outcome.run_dir is not None:
+        target = outcome.run_dir / "restore"
+        try:
+            if target.exists():
+                remove_tree(target)
+            outcome.cleanup = "removed"
+        except OSError as exc:
+            outcome.cleanup = "failed"
+            if outcome.error is None:
+                outcome.error = f"cleanup failed: could not remove {target}: {exc}"
+    return outcome
