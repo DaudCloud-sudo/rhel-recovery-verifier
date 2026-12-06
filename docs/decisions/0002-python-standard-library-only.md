@@ -15,4 +15,4 @@ Python ≥ 3.9 (RHEL 9 ships 3.9; RHEL 10 ships 3.12), using only the standard l
 
 - `pip install` pulls nothing else, and a future RPM is simple.
 - Some conveniences (schema validation libraries, rich CLI output) are written by hand and must be tested.
-- Python 3.9 compatibility is enforced in CI.
+- Python 3.9 compatibility is enforced in CI using the Red Hat UBI 9 image.
