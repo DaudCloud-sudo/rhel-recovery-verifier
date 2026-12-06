@@ -30,7 +30,8 @@ jobs:
           cp systemd/recovery-drill@.timer "$d/recovery-drill@ci.timer"
           out=$(systemd-analyze verify --man=no "$d/recovery-drill@ci.service" "$d/recovery-drill@ci.timer" 2>&1) || true
           echo "$out"
-          ! echo "$out" | grep -v -e "recovery-drill.*does not exist" -e '^$' | grep .
+          # Fail only on messages about our units; the runner's own units may warn.
+          ! echo "$out" | grep -F "recovery-drill@ci."
 
   test:
     runs-on: ubuntu-latest
