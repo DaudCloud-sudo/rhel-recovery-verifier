@@ -38,7 +38,7 @@ Exit codes: `0` passed · `1` a required check failed · `2` the run could not c
 | restic restore runner, timeouts, JSON report | Planned |
 | systemd timer, application recovery profile | Later |
 
-Tested environments: RHEL 10.3 (manual drill) and CI on Ubuntu with Python 3.9, 3.12 and 3.13. Nothing else is claimed.
+Tested environments: RHEL 10.3 (manual drill); CI on Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12) containers and Ubuntu (Python 3.12, 3.13). Nothing else is claimed.
 
 ## Development
 

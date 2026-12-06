@@ -4,7 +4,7 @@ Each milestone is a set of small pull requests. A milestone is done when its exi
 
 ## M0: Foundation ✅ (this restructure)
 
-Package layout, CLI entry point, CI (lint, Python 3.9/3.12/3.13, build), license, contributing rules, ADRs, synthetic fixture, first file check (FR-04).
+Package layout, CLI entry point, CI (lint, UBI 9/UBI 10 + Ubuntu tests, build), license, contributing rules, ADRs, synthetic fixture, first file check (FR-04).
 
 ## M1: File verifier, `0.1.0` (next)
 
