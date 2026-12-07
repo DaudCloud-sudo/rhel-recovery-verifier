@@ -44,12 +44,16 @@
 
 ## Quick start
 
+Needs `python3` and `restic` (RHEL: `sudo dnf install restic`, from EPEL). Nothing else to install.
+
 ```bash
-git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git
-cd rhel-recovery-verifier
-python3 -m pip install --user .        # or inside a venv
-./examples/demo.sh                      # good backup, bad backup, broken access (needs restic)
+git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git && cd rhel-recovery-verifier
+./examples/demo.sh
 ```
+
+In a throwaway folder, the demo backs up sample data and runs three drills. A good backup **passes** (exit 0). A backup that silently left out a folder **fails** (exit 1). A wrong password is reported as an **error** (exit 2). It ends with `OK: good backup passed (0), bad backup caught (1), broken access reported (2).`
+
+To use the tool on your own data, install it: `python3 -m pip install --user .`
 
 ## Use it on your data
 

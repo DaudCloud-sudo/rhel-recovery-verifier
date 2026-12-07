@@ -3,13 +3,18 @@
 #   1. good backup                      -> drill PASSES  (exit 0)
 #   2. backup that excluded a folder    -> drill FAILS   (exit 1)
 #   3. wrong repository password        -> drill ERRORS  (exit 2)
-# Needs: restic, and rhel-recovery-verifier on PATH (pip install .).
+# Needs: restic and python3. Uses the installed tool, or else runs straight
+# from this checkout (no install needed).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-command -v restic >/dev/null || { echo "demo: restic not found" >&2; exit 2; }
-command -v rhel-recovery-verifier >/dev/null || {
-  echo "demo: rhel-recovery-verifier not found; run 'pip install .'" >&2; exit 2; }
+command -v restic >/dev/null || {
+  echo "demo: restic not found (RHEL: sudo dnf install restic, from EPEL)" >&2; exit 2; }
+if command -v rhel-recovery-verifier >/dev/null; then
+  rrv() { rhel-recovery-verifier "$@"; }
+else
+  rrv() { PYTHONPATH="$here/../src" python3 -m rhel_recovery_verifier "$@"; }
+fi
 
 lab=$(mktemp -d)
 trap 'chmod -R u+w "$lab" 2>/dev/null; rm -rf "$lab"' EXIT
@@ -20,7 +25,7 @@ mkdir "$lab/drills"
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 drill() {
   set +e
-  rhel-recovery-verifier drill --manifest "$lab/manifest.json" --snapshot latest \
+  rrv drill --manifest "$lab/manifest.json" --snapshot latest \
     --workdir "$lab/drills" --cleanup "$@"
   code=$?
   set -e
@@ -30,7 +35,7 @@ step "Prepare source data and record expectations BEFORE any backup"
 cp -R "$here/fixture-v1" "$lab/source"
 chmod 0640 "$lab/source/config/app.conf"
 chmod 0644 "$lab/source/data/records.csv" "$lab/source/uploads/sample.txt"
-rhel-recovery-verifier create-manifest --source "$lab/source" \
+rrv create-manifest --source "$lab/source" \
   --fixture-version fixture-v1 -o "$lab/manifest.json" \
   config/app.conf data/records.csv uploads/sample.txt
 head -c 32 /dev/urandom | base64 > "$lab/password"
