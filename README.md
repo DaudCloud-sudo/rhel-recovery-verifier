@@ -15,7 +15,7 @@
 **rhel-recovery-verifier** checks a test restore before you need the real one. It compares every required file against a manifest recorded **before** the backup (exact SHA-256 content and exact Linux permissions) and returns one answer that your scripts, your on-call team and your auditors can rely on.
 
 - **For engineers:** one command restores a restic snapshot into a fresh folder, verifies it and exits `0` `1` `2` with a JSON report. Nothing to install beyond Python.
-- **For leaders:** "we have backups" becomes dated evidence that a restore was checked, file by file.
+- **For leaders:** "we have backups" becomes dated evidence, every day, that a restore was checked file by file, with an alert the day it stops being true.
 
 <p align="center"><img src="docs/assets/terminal.svg" alt="A good backup passes, a backup missing a folder fails, a wrong password is reported as an error" width="92%"></p>
 
@@ -28,6 +28,7 @@
 | Permissions are exactly what the service expects | ❌ | ✅ exact mode bits |
 | Damage reported with file, check, expected and actual | ❌ | ✅ |
 | Automation-ready result | backup exit code only | ✅ `0` pass · `1` fail · `2` error + JSON |
+| Proven again every day, alert when it breaks | ❌ | ✅ systemd timer + Prometheus metrics |
 
 **Built to never lie**
 
@@ -43,12 +44,16 @@
 
 ## Quick start
 
+Needs `python3` and `restic` (RHEL: `sudo dnf install restic`, from EPEL). Nothing else to install.
+
 ```bash
-git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git
-cd rhel-recovery-verifier
-python3 -m pip install --user .        # or inside a venv
-./examples/demo.sh                      # good backup, bad backup, broken access (needs restic)
+git clone https://github.com/DaudCloud-sudo/rhel-recovery-verifier.git && cd rhel-recovery-verifier
+./examples/demo.sh
 ```
+
+In a throwaway folder, the demo backs up sample data and runs three drills. A good backup **passes** (exit 0). A backup that silently left out a folder **fails** (exit 1). A wrong password is reported as an **error** (exit 2). It ends with `OK: good backup passed (0), bad backup caught (1), broken access reported (2).`
+
+To use the tool on your own data, install it: `python3 -m pip install --user .`
 
 ## Use it on your data
 
@@ -73,16 +78,37 @@ rhel-recovery-verifier drill --manifest /etc/recovery/app.manifest.json \
 
 Manifest and report formats are in [docs/REFERENCE.md](docs/REFERENCE.md).
 
+## Run it every day
+
+```bash
+sudo ./systemd/install.sh     # user recovery-drill, venv in /opt, units, /etc/rhel-recovery-verifier
+cd /etc/rhel-recovery-verifier
+sudo /opt/rhel-recovery-verifier/bin/rhel-recovery-verifier create-manifest --source /srv/app \
+  --fixture-version "$(date +%F)" -o app.manifest.json  config/app.conf data/records.csv
+sudo cp example.env app.env   # set MANIFEST, RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE
+# the drill user must read the manifest, the restic password and a local repository (incl. its parent dirs)
+sudo chgrp recovery-drill app.manifest.json /etc/restic/password && sudo chmod 0640 app.manifest.json /etc/restic/password
+sudo systemctl start recovery-drill@app.service          # first drill now
+sudo systemctl enable --now recovery-drill@app.timer     # then daily
+```
+
+- **One instance per system:** `recovery-drill@<name>` reads `/etc/rhel-recovery-verifier/<name>.env`.
+- **Least privilege:** it runs as the unprivileged `recovery-drill` user in a systemd sandbox where the whole OS, including your backups, is read-only. It runs at low CPU and I/O priority.
+- **A bad backup is a failed unit:** exit `1` or `2` marks `recovery-drill@app.service` failed, so your existing systemd monitoring sees it. Details are in `journalctl -u recovery-drill@app`.
+- **Bounded disk use:** restored files are deleted after each drill. The newest 14 reports are kept (`KEEP`).
+- **Alert on silence, not only on failure:** `/var/lib/recovery-drill/<name>/recovery_drill.prom` feeds the node_exporter textfile collector. Alert on `time() - recovery_drill_last_success_timestamp_seconds > 2*86400`.
+
 ## Proven on
 
 - **RHEL 10.3** VMware guest, SELinux **enforcing**, restic 0.20.0: a good backup passed; restores with a missing, changed, wrong-mode or symlinked file were each caught, as was a backup that excluded a folder; a wrong password returned exit 2. The repository was left byte-for-byte unchanged.
+- **systemd on RHEL 10 (UBI init container):** `install.sh`, then scheduled drills as `recovery-drill` with the full sandbox. A good backup passed. A backup missing a folder failed the unit (exit 1). Metrics kept the last success time. The repository was byte-identical afterwards.
 - **CI on every change:** Red Hat UBI 9 (Python 3.9) and UBI 10 (Python 3.12), Ubuntu (Python 3.12, 3.13), lint, package build, real-restic integration tests and the full demo.
 
 ## Roadmap
 
 - [x] **v0.1:** file verification: presence, SHA-256, mode, extra files, JSON report
 - [x] **v0.2:** `drill`: restic restore into a fresh folder, timeouts, read-only repository access, stage-by-stage report
-- [ ] **v0.3:** systemd timer for scheduled drills and report retention
+- [x] **v0.3:** scheduled drills: hardened systemd timer, retention, Prometheus metrics
 - [ ] **Application profile:** start the restored service and fetch a real document under SELinux
 
 ## License

@@ -109,23 +109,27 @@ def build_report(
     return report
 
 
-def write_json_atomic(path: Path, data: dict) -> None:
-    """Write JSON so readers see either the old file or the complete new one."""
-    directory = path.parent
+def write_text_atomic(path: Path, text: str, mode: int | None = None) -> None:
+    """Write text so readers see either the old file or the complete new one."""
     fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=directory
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-            handle.write("\n")
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp_name)
         raise
+
+
+def write_json_atomic(path: Path, data: dict) -> None:
+    write_text_atomic(path, json.dumps(data, indent=2) + "\n")
 
 
 def render_summary(report: dict) -> str:
@@ -148,10 +152,13 @@ def render_summary(report: dict) -> str:
                 stage_error_shown = True
             lines.append(line)
         if snap:
-            lines.append(
+            line = (
                 f"Snapshot {snap['short_id']} ({snap['hostname'] or '?'}, "
-                f"{snap['time'][:19] or '?'}) restored to {report['payload_root']}"
+                f"{snap['time'][:19] or '?'})"
             )
+            if report["payload_root"]:
+                line += f" restored to {report['payload_root']}"
+            lines.append(line)
     if report.get("error") and not stage_error_shown:
         lines.append(f"ERROR    {report['error']}")
     for check in report["checks"]:

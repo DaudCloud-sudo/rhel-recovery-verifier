@@ -19,6 +19,19 @@ jobs:
       - run: python -m pip install ruff
       - run: ruff check .
       - run: ruff format --check .
+      - name: shellcheck scripts
+        run: shellcheck examples/demo.sh systemd/install.sh
+      - name: systemd-analyze verify units
+        # The unit points at the installed path; verify a copy pointing at a stub.
+        run: |
+          d=$(mktemp -d)
+          printf '#!/bin/sh\n' > "$d/rhel-recovery-verifier" && chmod +x "$d/rhel-recovery-verifier"
+          sed "s#/opt/rhel-recovery-verifier/bin/#$d/#" systemd/recovery-drill@.service > "$d/recovery-drill@ci.service"
+          cp systemd/recovery-drill@.timer "$d/recovery-drill@ci.timer"
+          out=$(systemd-analyze verify --man=no "$d/recovery-drill@ci.service" "$d/recovery-drill@ci.timer" 2>&1) || true
+          echo "$out"
+          # Fail only on messages about our units; the runner's own units may warn.
+          ! echo "$out" | grep -F "recovery-drill@ci."
 
   test:
     runs-on: ubuntu-latest
